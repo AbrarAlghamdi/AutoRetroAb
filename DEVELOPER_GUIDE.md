@@ -117,29 +117,11 @@ compromise the validity of locus-specific quantification:
 
 ---
 
-## 5. Extending the pipeline
 
-### Adding new retrotransposon families
-AutoRetroAb is annotation-driven. To quantify families beyond the bundled HERV
-and LINE-1 sets:
-
-1. Prepare a **Telescope-compatible GTF** for the new family (same format as
-   `resources/annotations/HERV_rmsk.hg38.v2.2.gtf`, built on the matching
-   GRCh38/hg38 assembly with UCSC `chr`-style chromosome names).
-2. Place it in `resources/annotations/`.
-3. Point the relevant `*_gtf` entry in `config.yaml` to the new file.
-
-No change to the workflow logic is required: the quantification rules read the
-annotation path from the configuration.
-
-### Annotation–genome consistency
-The annotation GTF and the genome FASTA **must** share the same assembly build
-and chromosome-naming convention (UCSC `chr1…` here). A mismatch produces zero
-counts rather than an error, so consistency should be verified before a run.
 
 ---
 
-## 6. Dependencies
+## 5. Dependencies
 
 All software dependencies are pinned in [`environment.yml`](environment.yml)
 (conda) and [`requirements.txt`](requirements.txt) (web interface). Core tools:
@@ -148,7 +130,7 @@ libraries used by the analysis scripts.
 
 ---
 
-## 7. Execution model
+## 6. Execution model
 
 Snakemake builds a directed acyclic graph (DAG) of rules from their declared
 input/output files and executes independent steps in parallel, up to the

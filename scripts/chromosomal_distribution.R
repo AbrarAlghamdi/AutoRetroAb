@@ -1,47 +1,33 @@
-args <- commandArgs(trailingOnly = TRUE)
 
-if (length(args) != 5) {
-  stop("Usage: Rscript chromosomal_distribution.R <de_csv> <metadata_tsv> <out_csv> <alpha> <log2fc>")
+# Usage (one or more DE csvs; combine HERV+L1 by listing both):
+#   Rscript cyto_enrich.R <de1.csv> [de2.csv ...] <alpha> <log2fc>
+# Example:
+#   Rscript cyto_enrich.R herv_deseq2_results.csv l1_deseq2_results.csv 0.05 1
+ 
+args <- commandArgs(trailingOnly=TRUE); n <- length(args)
+alpha <- as.numeric(args[n-1]); lfc <- as.numeric(args[n]); files <- args[1:(n-2)]
+de <- do.call(rbind, lapply(files, function(f) read.csv(f, stringsAsFactors=FALSE)))
+pos <- sub("^[^_]*_","",de$locus_id)          # drop family prefix
+de$cyto  <- sub("[a-z]+$","",pos)             # strip trailing locus letter -> cytoband
+de$chrom <- sub("[pq].*","",de$cyto)          # chromosome
+de$sig <- !is.na(de$padj) & de$padj<alpha & abs(de$log2FoldChange)>=lfc
+tot <- nrow(de); tsig <- sum(de$sig)
+ 
+enr <- function(key,lab){
+  res<-data.frame()
+  for(k in unique(key)){
+    inf<-key==k; a<-sum(de$sig&inf); c<-sum(!de$sig&inf); if(a==0) next
+    ft<-fisher.test(matrix(c(a,tsig-a,c,(tot-tsig)-c),nrow=2,byrow=TRUE),alternative="greater")
+    res<-rbind(res,data.frame(key=k,sig=a,total=a+c,
+          odds_ratio=round(unname(ft$estimate),2),pvalue=signif(ft$p.value,3)))
+  }
+  res$padj<-signif(p.adjust(res$pvalue,method="BH"),3)
+  res<-res[order(res$padj),]
+  cat(sprintf("\n== %s enrichment : %d significant / %d loci ==\n",lab,tsig,tot))
+  print(res,row.names=FALSE)
+  invisible(res)
 }
-
-de_file <- args[1]
-meta_file <- args[2]
-out_file <- args[3]
-alpha <- as.numeric(args[4])
-log2fc <- as.numeric(args[5])
-
-de <- read.csv(de_file, stringsAsFactors = FALSE)
-meta <- read.delim(meta_file, stringsAsFactors = FALSE)
-
-if (!"locus_id" %in% colnames(de)) {
-  stop("DE results must contain locus_id")
-}
-
-if ("locus" %in% colnames(meta) && !"locus_id" %in% colnames(meta)) {
-  meta$locus_id <- meta$locus
-}
-
-if ("chrom" %in% colnames(meta) && !"chromosome" %in% colnames(meta)) {
-  meta$chromosome <- meta$chrom
-}
-
-required_meta <- c("locus_id", "chromosome")
-missing_meta <- setdiff(required_meta, colnames(meta))
-if (length(missing_meta) > 0) {
-  stop(paste("Metadata must contain", paste(required_meta, collapse = ", ")))
-}
-
-sig <- de[!is.na(de$padj) & de$padj < alpha & abs(de$log2FoldChange) >= log2fc, ]
-
-merged <- merge(sig, meta[, c("locus_id", "chromosome")], by = "locus_id")
-
-if (nrow(merged) == 0) {
-  write.csv(data.frame(), out_file, row.names = FALSE)
-  quit(save = "no")
-}
-
-res <- as.data.frame(table(merged$chromosome), stringsAsFactors = FALSE)
-colnames(res) <- c("chromosome", "count")
-res <- res[order(res$chromosome), ]
-
-write.csv(res, out_file, row.names = FALSE)
+cat(sprintf("Input: %d loci from %d file(s)\n",tot,length(files)))
+enr(de$cyto,"CYTOBAND")
+enr(de$chrom,"CHROMOSOME")
+ 

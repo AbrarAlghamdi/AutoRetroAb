@@ -1,82 +1,59 @@
-args <- commandArgs(trailingOnly = TRUE)
 
-if (length(args) != 5) {
-  stop("Usage: Rscript family_enrichment.R <de_csv> <metadata_tsv> <out_csv> <alpha> <log2fc>")
+#   Rscript family_enrichment.R <de_csv> <out_csv> <alpha> <log2fc>
+
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) != 4) {
+  stop("Usage: Rscript family_enrichment_FIXED.R <de_csv> <out_csv> <alpha> <log2fc>")
 }
 
 de_file <- args[1]
-meta_file <- args[2]
-out_file <- args[3]
-alpha <- as.numeric(args[4])
-log2fc <- as.numeric(args[5])
+out_file <- args[2]
+alpha    <- as.numeric(args[3])
+log2fc   <- as.numeric(args[4])
 
-# Load data
 de <- read.csv(de_file, stringsAsFactors = FALSE)
-meta <- read.delim(meta_file, stringsAsFactors = FALSE)
+if (!"locus_id" %in% colnames(de)) stop("DE results must contain locus_id")
 
-# Fix column names if needed
-if ("locus" %in% colnames(meta) && !"locus_id" %in% colnames(meta)) {
-  meta$locus_id <- meta$locus
-}
+# --- family = prefix of locus_id, before the first underscore ---
+de$family <- sub("_.*", "", de$locus_id)
 
-# Check required columns
-if (!all(c("locus_id", "family") %in% colnames(meta))) {
-  stop("Metadata must contain locus_id and family")
-}
+# --- significance: padj < alpha AND |log2FC| >= log2fc ---
+de$sig <- !is.na(de$padj) & de$padj < alpha & abs(de$log2FoldChange) >= log2fc
 
-if (!"locus_id" %in% colnames(de)) {
-  stop("DE results must contain locus_id")
-}
+total     <- nrow(de)
+total_sig <- sum(de$sig)
 
-# Merge all loci (not only significant!)
-merged_all <- merge(de, meta[, c("locus_id", "family")], by = "locus_id")
-
-# Define significant
-merged_all$significant_flag <- ifelse(
-  !is.na(merged_all$padj) &
-  merged_all$padj < alpha &
-  abs(merged_all$log2FoldChange) >= log2fc,
-  "yes", "no"
-)
-
-families <- unique(merged_all$family)
-
-results <- data.frame()
+families <- sort(unique(de$family))
+res <- data.frame()
 
 for (fam in families) {
-  
-  in_family <- merged_all$family == fam
-  
-  a <- sum(merged_all$significant_flag == "yes" & in_family)
-  b <- sum(merged_all$significant_flag == "yes" & !in_family)
-  c <- sum(merged_all$significant_flag == "no" & in_family)
-  d <- sum(merged_all$significant_flag == "no" & !in_family)
-  
-  mat <- matrix(c(a, b, c, d), nrow = 2)
-  
-  ft <- fisher.test(mat)
-  
-  results <- rbind(results, data.frame(
+  in_fam <- de$family == fam
+  a <- sum(de$sig &  in_fam)   # significant, in family
+  c <- sum(!de$sig & in_fam)   # non-significant, in family
+  b <- total_sig - a           # significant, outside family
+  d <- (total - total_sig) - c # non-significant, outside family
+  if (a == 0) next             # skip families with no significant locus
+
+  ft <- fisher.test(matrix(c(a, b, c, d), nrow = 2), alternative = "greater")
+  res <- rbind(res, data.frame(
     family = fam,
     significant_in_family = a,
-    significant_outside = b,
-    non_significant_in_family = c,
-    non_significant_outside = d,
-    odds_ratio = ft$estimate,
+    total_in_family = a + c,
+    odds_ratio = unname(ft$estimate),
     pvalue = ft$p.value
   ))
 }
 
-# Adjust p-values
-results$padj <- p.adjust(results$pvalue, method = "BH")
-
-# Sort by significance
-results <- results[order(results$padj), ]
-
-# Save
-out_dir <- dirname(out_file)
-if (!dir.exists(out_dir)) {
-  dir.create(out_dir, recursive = TRUE)
+if (nrow(res) == 0) {
+  write.csv(data.frame(), out_file, row.names = FALSE)
+  cat("No family contains a significant locus.\n")
+  quit(save = "no")
 }
 
-write.csv(results, out_file, row.names = FALSE)
+res$padj <- p.adjust(res$pvalue, method = "BH")   # Benjamini-Hochberg FDR
+res <- res[order(res$padj), ]
+
+write.csv(res, out_file, row.names = FALSE)
+cat(sprintf("Tested %d families among %d loci (%d significant).\n",
+            nrow(res), total, total_sig))
+cat("Saved:", out_file, "\n")
